@@ -166,9 +166,28 @@ _TOOL_FREQ_WARNING_MSG = (
     "[LOOP DETECTED] You have called {tool_name} {count} times without producing a final answer. Stop calling tools and produce your final answer now. If you cannot complete the task, summarize what you accomplished so far."
 )
 
+_READ_ONLY_WARNING_MSG = (
+    "[LOOP DETECTED] You are repeatedly using read-only inspection tools. "
+    "Narrow the scope (path/pattern/line range) or ask the user for clarification before continuing. "
+    "Do not finalize yet."
+)
+
+_READ_ONLY_TOOL_FREQ_WARNING_MSG = (
+    "[LOOP DETECTED] You have called read-only tool {tool_name} {count} times. "
+    "Narrow the scope (path/pattern/line range) or ask the user for clarification before continuing. "
+    "Do not finalize yet."
+)
+
 _HARD_STOP_MSG = "[FORCED STOP] Repeated tool calls exceeded the safety limit. Producing final answer with results collected so far."
 
 _TOOL_FREQ_HARD_STOP_MSG = "[FORCED STOP] Tool {tool_name} called {count} times — exceeded the per-tool safety limit. Producing final answer with results collected so far."
+
+_READ_ONLY_INSPECTION_TOOLS = frozenset({"read_file", "read", "view", "ls", "grep", "glob", "cat"})
+
+
+def _is_read_only_toolchain(tool_names: list[str]) -> bool:
+    normalized = [name for name in tool_names if name and name != "?"]
+    return bool(normalized) and all(name in _READ_ONLY_INSPECTION_TOOLS for name in normalized)
 
 
 class LoopDetectionMiddleware(AgentMiddleware[AgentState]):
@@ -394,6 +413,8 @@ class LoopDetectionMiddleware(AgentMiddleware[AgentState]):
                             "tools": tool_names,
                         },
                     )
+                    if _is_read_only_toolchain(tool_names):
+                        return _READ_ONLY_WARNING_MSG, False
                     return _WARNING_MSG, False
 
             # --- Layer 2: per-tool-type frequency ---
@@ -433,6 +454,8 @@ class LoopDetectionMiddleware(AgentMiddleware[AgentState]):
                                 "count": tc_count,
                             },
                         )
+                        if name in _READ_ONLY_INSPECTION_TOOLS:
+                            return _READ_ONLY_TOOL_FREQ_WARNING_MSG.format(tool_name=name, count=tc_count), False
                         return _TOOL_FREQ_WARNING_MSG.format(tool_name=name, count=tc_count), False
 
         return None, False
