@@ -771,9 +771,14 @@ export function useThreadStream({
             context: {
               ...extraContext,
               ...context,
+              work_mode: context.work_mode ?? "ask",
               thinking_enabled: context.mode !== "flash",
-              is_plan_mode: context.mode === "pro" || context.mode === "ultra",
-              subagent_enabled: context.mode === "ultra",
+              is_plan_mode:
+                (context.work_mode ?? "ask") === "agent" &&
+                (context.mode === "pro" || context.mode === "ultra"),
+              subagent_enabled:
+                (context.work_mode ?? "ask") === "agent" &&
+                context.mode === "ultra",
               reasoning_effort:
                 context.reasoning_effort ??
                 (context.mode === "ultra"

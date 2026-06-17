@@ -2,6 +2,8 @@ import type { Message, Thread } from "@langchain/langgraph-sdk";
 
 import type { Todo } from "../todos";
 
+export type AgentWorkMode = "ask" | "plan" | "agent";
+
 export interface AgentThreadState extends Record<string, unknown> {
   title: string;
   messages: Message[];
@@ -16,6 +18,7 @@ export interface AgentThreadContext extends Record<string, unknown> {
   is_plan_mode: boolean;
   subagent_enabled: boolean;
   reasoning_effort?: "minimal" | "low" | "medium" | "high";
+  work_mode?: AgentWorkMode;
   agent_name?: string;
 }
 

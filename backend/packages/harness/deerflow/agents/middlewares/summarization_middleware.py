@@ -19,6 +19,54 @@ from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with
 
 logger = logging.getLogger(__name__)
 
+_MANUAL_SUMMARIZE_COMMAND = "/summarize"
+_UPLOADED_FILES_START = "<uploaded_files>"
+_UPLOADED_FILES_END = "</uploaded_files>"
+
+
+def _message_text_content(message: AnyMessage) -> str:
+    """Extract user-visible text from string or multimodal message content."""
+    content = message.content
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+
+    parts: list[str] = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict):
+            text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return "".join(parts)
+
+
+def _strip_injected_upload_context(text: str) -> str:
+    stripped = text.lstrip()
+    if not stripped.startswith(_UPLOADED_FILES_START):
+        return text
+
+    end_index = stripped.find(_UPLOADED_FILES_END)
+    if end_index == -1:
+        return text
+
+    return stripped[end_index + len(_UPLOADED_FILES_END) :]
+
+
+def _is_user_command_candidate(message: HumanMessage) -> bool:
+    return not message.additional_kwargs.get("hide_from_ui") and message.name != "summary"
+
+
+def _is_manual_summarize_request(messages: list[AnyMessage]) -> bool:
+    """Return true when the latest user turn is exactly `/summarize`, case-insensitive."""
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage) and _is_user_command_candidate(message):
+            text = _strip_injected_upload_context(_message_text_content(message))
+            return text.strip().casefold() == _MANUAL_SUMMARIZE_COMMAND
+    return False
+
 
 @dataclass(frozen=True)
 class SummarizationEvent:
@@ -101,6 +149,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
     def __init__(
         self,
         *args,
+        automatic_enabled: bool = True,
         skills_container_path: str | None = None,
         skill_file_read_tool_names: Collection[str] | None = None,
         before_summarization: list[BeforeSummarizationHook] | None = None,
@@ -110,6 +159,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
+        self._automatic_enabled = automatic_enabled
         self._skills_container_path = skills_container_path or "/mnt/skills"
         self._skill_file_read_tool_names = frozenset(skill_file_read_tool_names or {"read_file", "read", "view", "cat"})
         self._before_summarization_hooks = before_summarization or []
@@ -127,8 +177,12 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         messages = state["messages"]
         self._ensure_message_ids(messages)
 
+        is_manual_request = _is_manual_summarize_request(messages)
+        if not is_manual_request and not self._automatic_enabled:
+            return None
+
         total_tokens = self.token_counter(messages)
-        if not self._should_summarize(messages, total_tokens):
+        if not is_manual_request and not self._should_summarize(messages, total_tokens):
             return None
 
         cutoff_index = self._determine_cutoff_index(messages)
@@ -153,8 +207,12 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         messages = state["messages"]
         self._ensure_message_ids(messages)
 
+        is_manual_request = _is_manual_summarize_request(messages)
+        if not is_manual_request and not self._automatic_enabled:
+            return None
+
         total_tokens = self.token_counter(messages)
-        if not self._should_summarize(messages, total_tokens):
+        if not is_manual_request and not self._should_summarize(messages, total_tokens):
             return None
 
         cutoff_index = self._determine_cutoff_index(messages)

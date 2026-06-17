@@ -59,7 +59,7 @@ import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 import { useI18n } from "@/core/i18n/hooks";
 import { useModels } from "@/core/models/hooks";
-import type { AgentThreadContext } from "@/core/threads";
+import type { AgentThreadContext, AgentWorkMode } from "@/core/threads";
 import { textOfMessage } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
 
@@ -85,6 +85,7 @@ import { ModeHoverGuide } from "./mode-hover-guide";
 import { Tooltip } from "./tooltip";
 
 type InputMode = "flash" | "thinking" | "pro" | "ultra";
+type WorkMode = AgentWorkMode;
 
 function getResolvedMode(
   mode: InputMode | undefined,
@@ -97,6 +98,10 @@ function getResolvedMode(
     return mode;
   }
   return supportsThinking ? "pro" : "flash";
+}
+
+function getResolvedWorkMode(workMode: WorkMode | undefined): WorkMode {
+  return workMode ?? "ask";
 }
 
 export function InputBox({
@@ -206,6 +211,7 @@ export function InputBox({
     () => selectedModel?.supports_reasoning_effort ?? false,
     [selectedModel],
   );
+  const resolvedWorkMode = getResolvedWorkMode(context.work_mode);
 
   const handleModelSelect = useCallback(
     (model_name: string) => {
@@ -240,6 +246,16 @@ export function InputBox({
       });
     },
     [onContextChange, context, supportThinking],
+  );
+
+  const handleWorkModeSelect = useCallback(
+    (work_mode: WorkMode) => {
+      onContextChange?.({
+        ...context,
+        work_mode,
+      });
+    },
+    [onContextChange, context],
   );
 
   const handleReasoningEffortSelect = useCallback(
@@ -520,6 +536,121 @@ export function InputBox({
             </PromptInputActionMenuContent>
           </PromptInputActionMenu> */}
             <AddAttachmentsButton className="px-2!" />
+            <PromptInputActionMenu>
+              <PromptInputActionMenuTrigger className="gap-1! px-2!">
+                <div>
+                  {resolvedWorkMode === "ask" && (
+                    <LightbulbIcon className="size-3" />
+                  )}
+                  {resolvedWorkMode === "plan" && (
+                    <GraduationCapIcon className="size-3" />
+                  )}
+                  {resolvedWorkMode === "agent" && (
+                    <SparklesIcon className="size-3" />
+                  )}
+                </div>
+                <div className="text-xs font-normal">
+                  {(resolvedWorkMode === "ask" && t.inputBox.askMode) ||
+                    (resolvedWorkMode === "plan" && t.inputBox.planWorkMode) ||
+                    (resolvedWorkMode === "agent" &&
+                      t.inputBox.agentWorkMode)}
+                </div>
+              </PromptInputActionMenuTrigger>
+              <PromptInputActionMenuContent className="w-80">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel className="text-muted-foreground text-xs">
+                    {t.inputBox.workMode}
+                  </DropdownMenuLabel>
+                  <PromptInputActionMenuItem
+                    className={cn(
+                      resolvedWorkMode === "ask"
+                        ? "text-accent-foreground"
+                        : "text-muted-foreground/65",
+                    )}
+                    onSelect={() => handleWorkModeSelect("ask")}
+                  >
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center gap-1 font-bold">
+                        <LightbulbIcon
+                          className={cn(
+                            "mr-2 size-4",
+                            resolvedWorkMode === "ask" &&
+                              "text-accent-foreground",
+                          )}
+                        />
+                        {t.inputBox.askMode}
+                      </div>
+                      <div className="pl-7 text-xs">
+                        {t.inputBox.askModeDescription}
+                      </div>
+                    </div>
+                    {resolvedWorkMode === "ask" ? (
+                      <CheckIcon className="ml-auto size-4" />
+                    ) : (
+                      <div className="ml-auto size-4" />
+                    )}
+                  </PromptInputActionMenuItem>
+                  <PromptInputActionMenuItem
+                    className={cn(
+                      resolvedWorkMode === "plan"
+                        ? "text-accent-foreground"
+                        : "text-muted-foreground/65",
+                    )}
+                    onSelect={() => handleWorkModeSelect("plan")}
+                  >
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center gap-1 font-bold">
+                        <GraduationCapIcon
+                          className={cn(
+                            "mr-2 size-4",
+                            resolvedWorkMode === "plan" &&
+                              "text-accent-foreground",
+                          )}
+                        />
+                        {t.inputBox.planWorkMode}
+                      </div>
+                      <div className="pl-7 text-xs">
+                        {t.inputBox.planWorkModeDescription}
+                      </div>
+                    </div>
+                    {resolvedWorkMode === "plan" ? (
+                      <CheckIcon className="ml-auto size-4" />
+                    ) : (
+                      <div className="ml-auto size-4" />
+                    )}
+                  </PromptInputActionMenuItem>
+                  <PromptInputActionMenuItem
+                    className={cn(
+                      resolvedWorkMode === "agent"
+                        ? "text-accent-foreground"
+                        : "text-muted-foreground/65",
+                    )}
+                    onSelect={() => handleWorkModeSelect("agent")}
+                  >
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center gap-1 font-bold">
+                        <SparklesIcon
+                          className={cn(
+                            "mr-2 size-4",
+                            resolvedWorkMode === "agent" &&
+                              "text-accent-foreground",
+                          )}
+                        />
+                        {t.inputBox.agentWorkMode}
+                      </div>
+                      <div className="pl-7 text-xs">
+                        {t.inputBox.agentWorkModeDescription}
+                      </div>
+                    </div>
+                    {resolvedWorkMode === "agent" ? (
+                      <CheckIcon className="ml-auto size-4" />
+                    ) : (
+                      <div className="ml-auto size-4" />
+                    )}
+                  </PromptInputActionMenuItem>
+                </DropdownMenuGroup>
+              </PromptInputActionMenuContent>
+            </PromptInputActionMenu>
             <PromptInputActionMenu>
               <ModeHoverGuide
                 mode={

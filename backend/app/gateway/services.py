@@ -128,6 +128,7 @@ _CONTEXT_CONFIGURABLE_KEYS: frozenset[str] = frozenset(
         "thinking_enabled",
         "reasoning_effort",
         "is_plan_mode",
+        "work_mode",
         "subagent_enabled",
         "max_concurrent_subagents",
         "agent_name",

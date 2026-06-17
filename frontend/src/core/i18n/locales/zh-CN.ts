@@ -83,6 +83,14 @@ export const zhCN: Translations = {
     createSkillPrompt:
       "我们一起用 skill-creator 技能来创建一个技能吧。先问问我希望这个技能能做什么。",
     addAttachments: "添加附件",
+    workMode: "工作模式",
+    askMode: "Ask",
+    askModeDescription: "只讨论与只读查看，可读文件/搜索，但不改文件、不跑命令。",
+    planWorkMode: "Plan",
+    planWorkModeDescription:
+      "只读调研并产出执行计划，准备好后切换到 Agent 执行。",
+    agentWorkMode: "Agent",
+    agentWorkModeDescription: "允许使用可用的写入、命令与自动化工具执行任务。",
     mode: "模式",
     flashMode: "闪速",
     flashModeDescription: "快速且高效的完成任务，但可能不够精准",

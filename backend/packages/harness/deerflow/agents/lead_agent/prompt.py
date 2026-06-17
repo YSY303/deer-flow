@@ -376,6 +376,8 @@ You are {agent_name}, an open-source super agent.
 - Your response must contain the actual answer, not just a reference to what you thought about
 </thinking_style>
 
+{work_mode_section}
+
 <clarification_system>
 **WORKFLOW PRIORITY: CLARIFY → PLAN → ACT**
 1. **FIRST**: Analyze the request in your thinking - identify what's unclear, missing, or ambiguous
@@ -749,6 +751,28 @@ def _build_custom_mounts_section(*, app_config: AppConfig | None = None) -> str:
     return f"\n**Custom Mounted Directories:**\n{mounts_list}\n- If the user needs files outside `/mnt/user-data`, use these absolute container paths directly when they match the requested directory"
 
 
+def _build_work_mode_section(work_mode: str) -> str:
+    if work_mode == "ask":
+        return """<work_mode mode="ask">
+You are in Ask mode.
+- You may discuss, inspect, search, and explain using only the read-only tools available to you.
+- You do NOT have permission to modify files, write outputs, run shell commands, call subagents, or update agents/skills.
+- If the user asks you to make changes, explain that you are in Ask mode and ask them to switch to Agent mode when they want you to execute.
+</work_mode>"""
+    if work_mode == "plan":
+        return """<work_mode mode="plan">
+You are in Plan mode.
+- You may inspect and reason with read-only tools, then produce a concrete execution plan.
+- Do NOT modify files, write outputs, run shell commands, call subagents, or update agents/skills.
+- When the plan is ready, stop and tell the user to switch to Agent mode to execute it.
+</work_mode>"""
+    return """<work_mode mode="agent">
+You are in Agent mode.
+- You may use the available tools to execute the user's request.
+- Still respect clarification, safety, skill gates, and user confirmations before risky or ambiguous actions.
+</work_mode>"""
+
+
 def apply_prompt_template(
     subagent_enabled: bool = False,
     max_concurrent_subagents: int = 3,
@@ -757,6 +781,7 @@ def apply_prompt_template(
     available_skills: set[str] | None = None,
     app_config: AppConfig | None = None,
     deferred_names: frozenset[str] = frozenset(),
+    work_mode: str = "agent",
 ) -> str:
     # Include subagent section only if enabled (from runtime parameter)
     n = max_concurrent_subagents
@@ -804,5 +829,6 @@ def apply_prompt_template(
         subagent_section=subagent_section,
         subagent_reminder=subagent_reminder,
         subagent_thinking=subagent_thinking,
+        work_mode_section=_build_work_mode_section(work_mode),
         acp_section=acp_and_mounts_section,
     )

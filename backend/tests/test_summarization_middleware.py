@@ -68,6 +68,7 @@ def _runtime(
 def _middleware(
     *,
     before_summarization=None,
+    automatic_enabled: bool = True,
     trigger=("messages", 4),
     keep=("messages", 2),
     skill_file_read_tool_names=None,
@@ -79,6 +80,7 @@ def _middleware(
     model.invoke.return_value = SimpleNamespace(text="compressed summary")
     return DeerFlowSummarizationMiddleware(
         model=model,
+        automatic_enabled=automatic_enabled,
         trigger=trigger,
         keep=keep,
         token_counter=len,
@@ -200,6 +202,80 @@ def test_before_summarization_hook_not_called_when_threshold_not_met() -> None:
 
     assert captured == []
     assert result is None
+
+
+def test_manual_summarize_command_triggers_when_threshold_not_met() -> None:
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append], trigger=("messages", 100), keep=("messages", 2))
+
+    result = middleware.before_model({"messages": [*_messages(), HumanMessage(content="/SUMMARIZE")]}, _runtime())
+
+    assert len(captured) == 1
+    assert isinstance(result["messages"][0], RemoveMessage)
+    assert result["messages"][1].name == "summary"
+
+
+def test_manual_summarize_command_allows_surrounding_whitespace() -> None:
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append], trigger=("messages", 100), keep=("messages", 2))
+
+    result = middleware.before_model({"messages": [*_messages(), HumanMessage(content="  /summarize\n")]}, _runtime())
+
+    assert len(captured) == 1
+    assert isinstance(result["messages"][0], RemoveMessage)
+
+
+def test_manual_summarize_command_requires_full_text_match() -> None:
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append], trigger=("messages", 100))
+
+    result = middleware.before_model({"messages": [*_messages(), HumanMessage(content="please /summarize")]}, _runtime())
+
+    assert captured == []
+    assert result is None
+
+
+def test_manual_summarize_command_supports_text_blocks() -> None:
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append], trigger=("messages", 100), keep=("messages", 2))
+
+    result = middleware.before_model({"messages": [*_messages(), HumanMessage(content=[{"type": "text", "text": "/summarize"}])]}, _runtime())
+
+    assert len(captured) == 1
+    assert isinstance(result["messages"][0], RemoveMessage)
+
+
+def test_manual_summarize_command_ignores_uploaded_files_context_prefix() -> None:
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append], trigger=("messages", 100), keep=("messages", 2))
+    content = "<uploaded_files>\n- old.png\n</uploaded_files>\n\n/summarize"
+
+    result = middleware.before_model({"messages": [*_messages(), HumanMessage(content=content)]}, _runtime())
+
+    assert len(captured) == 1
+    assert isinstance(result["messages"][0], RemoveMessage)
+
+
+def test_manual_summarize_command_skips_hidden_human_messages() -> None:
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append], trigger=("messages", 100), keep=("messages", 2))
+    hidden = HumanMessage(content="<system-reminder>date</system-reminder>", additional_kwargs={"hide_from_ui": True})
+
+    result = middleware.before_model({"messages": [*_messages(), HumanMessage(content="/summarize"), hidden]}, _runtime())
+
+    assert len(captured) == 1
+    assert isinstance(result["messages"][0], RemoveMessage)
+
+
+def test_automatic_summarization_can_be_disabled_without_disabling_manual_command() -> None:
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append], automatic_enabled=False, trigger=("messages", 4), keep=("messages", 2))
+
+    assert middleware.before_model({"messages": _messages()}, _runtime()) is None
+    result = middleware.before_model({"messages": [*_messages(), HumanMessage(content="/summarize")]}, _runtime())
+
+    assert len(captured) == 1
+    assert isinstance(result["messages"][0], RemoveMessage)
 
 
 def test_before_summarization_hook_exception_does_not_block_compression(caplog: pytest.LogCaptureFixture) -> None:

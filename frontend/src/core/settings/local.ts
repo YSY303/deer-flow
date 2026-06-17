@@ -1,5 +1,5 @@
 import type { TokenUsageInlineMode } from "../messages/usage-model";
-import type { AgentThreadContext } from "../threads";
+import type { AgentThreadContext, AgentWorkMode } from "../threads";
 
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   notification: {
@@ -12,6 +12,7 @@ export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   context: {
     model_name: undefined,
     mode: undefined,
+    work_mode: "ask",
     reasoning_effort: undefined,
   },
 };
@@ -42,6 +43,7 @@ export interface LocalSettings {
   > & {
     model_name?: string | undefined;
     mode: "flash" | "thinking" | "pro" | "ultra" | undefined;
+    work_mode?: AgentWorkMode;
     reasoning_effort?: "minimal" | "low" | "medium" | "high";
   };
 }

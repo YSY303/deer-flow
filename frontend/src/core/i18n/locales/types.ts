@@ -67,6 +67,13 @@ export interface Translations {
     placeholder: string;
     createSkillPrompt: string;
     addAttachments: string;
+    workMode: string;
+    askMode: string;
+    askModeDescription: string;
+    planWorkMode: string;
+    planWorkModeDescription: string;
+    agentWorkMode: string;
+    agentWorkModeDescription: string;
     mode: string;
     flashMode: string;
     flashModeDescription: string;

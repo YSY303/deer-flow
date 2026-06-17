@@ -47,6 +47,20 @@ from deerflow.tracing import build_tracing_callbacks
 
 logger = logging.getLogger(__name__)
 
+WORK_MODES = frozenset({"ask", "plan", "agent"})
+READ_ONLY_WORK_MODE_TOOL_NAMES = frozenset(
+    {
+        "ask_clarification",
+        "glob",
+        "grep",
+        "ls",
+        "read_file",
+        "view_image",
+        "web_fetch",
+        "web_search",
+    }
+)
+
 
 def _get_runtime_config(config: RunnableConfig) -> dict:
     """Merge legacy configurable options with LangGraph runtime context."""
@@ -55,6 +69,22 @@ def _get_runtime_config(config: RunnableConfig) -> dict:
     if isinstance(context, dict):
         cfg.update(context)
     return cfg
+
+
+def _resolve_work_mode(value: object) -> str:
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in WORK_MODES:
+            return normalized
+    if value is not None:
+        logger.warning("Unknown work_mode %r; falling back to agent mode.", value)
+    return "agent"
+
+
+def _filter_tools_for_work_mode(tools: list, work_mode: str) -> list:
+    if work_mode == "agent":
+        return tools
+    return [tool for tool in tools if getattr(tool, "name", None) in READ_ONLY_WORK_MODE_TOOL_NAMES]
 
 
 def _resolve_model_name(requested_model_name: str | None = None, *, app_config: AppConfig | None = None) -> str:
@@ -76,9 +106,6 @@ def _create_summarization_middleware(*, app_config: AppConfig | None = None) -> 
     """Create and configure the summarization middleware from config."""
     resolved_app_config = app_config or get_app_config()
     config = resolved_app_config.summarization
-
-    if not config.enabled:
-        return None
 
     # Prepare trigger parameter
     trigger = None
@@ -129,6 +156,7 @@ def _create_summarization_middleware(*, app_config: AppConfig | None = None) -> 
 
     return DeerFlowSummarizationMiddleware(
         **kwargs,
+        automatic_enabled=config.enabled,
         skills_container_path=skills_container_path,
         skill_file_read_tool_names=config.skill_file_read_tool_names,
         before_summarization=hooks,
@@ -298,7 +326,8 @@ def _build_middlewares(
 
     # Add TodoList middleware if plan mode is enabled
     cfg = _get_runtime_config(config)
-    is_plan_mode = cfg.get("is_plan_mode", False)
+    work_mode = _resolve_work_mode(cfg.get("work_mode"))
+    is_plan_mode = cfg.get("is_plan_mode", False) if work_mode == "agent" else False
     todo_list_middleware = _create_todo_list_middleware(is_plan_mode)
     if todo_list_middleware is not None:
         middlewares.append(todo_list_middleware)
@@ -328,7 +357,7 @@ def _build_middlewares(
         middlewares.append(DeferredToolFilterMiddleware(deferred_setup.deferred_names, deferred_setup.catalog_hash))
 
     # Add SubagentLimitMiddleware to truncate excess parallel task calls
-    subagent_enabled = cfg.get("subagent_enabled", False)
+    subagent_enabled = cfg.get("subagent_enabled", False) if work_mode == "agent" else False
     if subagent_enabled:
         max_concurrent_subagents = cfg.get("max_concurrent_subagents", 3)
         middlewares.append(SubagentLimitMiddleware(max_concurrent=max_concurrent_subagents))
@@ -413,8 +442,9 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
     thinking_enabled = cfg.get("thinking_enabled", True)
     reasoning_effort = cfg.get("reasoning_effort", None)
     requested_model_name: str | None = cfg.get("model_name") or cfg.get("model")
-    is_plan_mode = cfg.get("is_plan_mode", False)
-    subagent_enabled = cfg.get("subagent_enabled", False)
+    work_mode = _resolve_work_mode(cfg.get("work_mode"))
+    is_plan_mode = cfg.get("is_plan_mode", False) if work_mode == "agent" else False
+    subagent_enabled = cfg.get("subagent_enabled", False) if work_mode == "agent" else False
     max_concurrent_subagents = cfg.get("max_concurrent_subagents", 3)
     is_bootstrap = cfg.get("is_bootstrap", False)
     agent_name = validate_agent_name(cfg.get("agent_name"))
@@ -436,11 +466,12 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
         thinking_enabled = False
 
     logger.info(
-        "Create Agent(%s) -> thinking_enabled: %s, reasoning_effort: %s, model_name: %s, is_plan_mode: %s, subagent_enabled: %s, max_concurrent_subagents: %s",
+        "Create Agent(%s) -> thinking_enabled: %s, reasoning_effort: %s, model_name: %s, work_mode: %s, is_plan_mode: %s, subagent_enabled: %s, max_concurrent_subagents: %s",
         agent_name or "default",
         thinking_enabled,
         reasoning_effort,
         model_name,
+        work_mode,
         is_plan_mode,
         subagent_enabled,
         max_concurrent_subagents,
@@ -456,6 +487,7 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
             "model_name": model_name or "default",
             "thinking_enabled": thinking_enabled,
             "reasoning_effort": reasoning_effort,
+            "work_mode": work_mode,
             "is_plan_mode": is_plan_mode,
             "subagent_enabled": subagent_enabled,
             "tool_groups": agent_config.tool_groups if agent_config else None,
@@ -481,6 +513,7 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
     if is_bootstrap:
         # Special bootstrap agent with minimal prompt for initial custom agent creation flow
         raw_tools = get_available_tools(model_name=model_name, subagent_enabled=subagent_enabled, app_config=resolved_app_config) + [setup_agent]
+        raw_tools = _filter_tools_for_work_mode(raw_tools, work_mode)
         filtered = filter_tools_by_skill_allowed_tools(raw_tools, skills_for_tool_policy)
         final_tools, setup = _assemble_deferred(filtered, enabled=resolved_app_config.tool_search.enabled)
         return create_agent(
@@ -493,6 +526,7 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
                 available_skills=set(["bootstrap"]),
                 app_config=resolved_app_config,
                 deferred_names=setup.deferred_names,
+                work_mode=work_mode,
             ),
             state_schema=ThreadState,
         )
@@ -502,7 +536,8 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
     extra_tools = [update_agent] if agent_name else []
     # Default lead agent (unchanged behavior)
     raw_tools = get_available_tools(model_name=model_name, groups=agent_config.tool_groups if agent_config else None, subagent_enabled=subagent_enabled, app_config=resolved_app_config)
-    filtered = filter_tools_by_skill_allowed_tools(raw_tools + extra_tools, skills_for_tool_policy)
+    raw_tools = _filter_tools_for_work_mode(raw_tools + extra_tools, work_mode)
+    filtered = filter_tools_by_skill_allowed_tools(raw_tools, skills_for_tool_policy)
     final_tools, setup = _assemble_deferred(filtered, enabled=resolved_app_config.tool_search.enabled)
     return create_agent(
         model=create_chat_model(name=model_name, thinking_enabled=thinking_enabled, reasoning_effort=reasoning_effort, app_config=resolved_app_config, attach_tracing=False),
@@ -515,6 +550,7 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
             available_skills=set(agent_config.skills) if agent_config and agent_config.skills is not None else None,
             app_config=resolved_app_config,
             deferred_names=setup.deferred_names,
+            work_mode=work_mode,
         ),
         state_schema=ThreadState,
     )

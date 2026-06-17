@@ -83,6 +83,16 @@ export const enUS: Translations = {
     createSkillPrompt:
       "We're going to build a new skill step by step with `skill-creator`. To start, what do you want this skill to do?",
     addAttachments: "Add attachments",
+    workMode: "Work Mode",
+    askMode: "Ask",
+    askModeDescription:
+      "Discuss and inspect with read-only tools. No file changes or commands.",
+    planWorkMode: "Plan",
+    planWorkModeDescription:
+      "Research and produce an execution plan, then switch to Agent to run it.",
+    agentWorkMode: "Agent",
+    agentWorkModeDescription:
+      "Execute with the available write, command, and automation tools.",
     mode: "Mode",
     flashMode: "Flash",
     flashModeDescription: "Fast and efficient, but may not be accurate",
