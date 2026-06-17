@@ -21,8 +21,8 @@ def _make_middleware(**kwargs) -> DynamicContextMiddleware:
     return DynamicContextMiddleware(**kwargs)
 
 
-def _fake_runtime():
-    return SimpleNamespace(context={})
+def _fake_runtime(**context):
+    return SimpleNamespace(context=context)
 
 
 def _reminder_msg(content: str, msg_id: str) -> HumanMessage:
@@ -63,6 +63,54 @@ def test_injects_system_reminder_into_first_human_message():
     assert isinstance(user_msg, HumanMessage)
     assert user_msg.id == "msg-1__user"  # derived ID
     assert user_msg.content == "Hello"
+
+
+def test_injects_work_mode_reminder_from_runtime_context():
+    mw = _make_middleware()
+    state = {"messages": [HumanMessage(content="Plan this", id="msg-1")]}
+
+    with mock.patch("deerflow.agents.lead_agent.prompt._get_memory_context", return_value=""), mock.patch("deerflow.agents.middlewares.dynamic_context_middleware.datetime") as mock_dt:
+        mock_dt.now.return_value.strftime.return_value = "2026-05-08, Friday"
+        result = mw.before_agent(state, _fake_runtime(work_mode="plan"))
+
+    reminder_content = result["messages"][0].content
+    assert '<work_mode mode="plan">' in reminder_content
+    assert "read-only" in reminder_content
+    assert "produce an execution plan" in reminder_content
+    assert "Plan this" not in reminder_content
+
+
+def test_injects_mode_update_when_work_mode_changes_mid_thread():
+    mw = _make_middleware()
+    existing_reminder = "\n".join(
+        [
+            "<system-reminder>",
+            "<current_date>2026-05-08, Friday</current_date>",
+            '<work_mode mode="ask">',
+            "Ask mode: answer and inspect using read-only tools only.",
+            "</work_mode>",
+            "</system-reminder>",
+        ]
+    )
+    state = {
+        "messages": [
+            _reminder_msg(existing_reminder, "msg-1"),
+            HumanMessage(content="Hello", id="msg-1__user"),
+            AIMessage(content="Hi"),
+            HumanMessage(content="Now execute", id="msg-2"),
+        ]
+    }
+
+    with mock.patch("deerflow.agents.middlewares.dynamic_context_middleware.datetime") as mock_dt:
+        mock_dt.now.return_value.strftime.return_value = "2026-05-08, Friday"
+        result = mw.before_agent(state, _fake_runtime(work_mode="agent"))
+
+    assert result is not None
+    reminder_content = result["messages"][0].content
+    assert result["messages"][0].id == "msg-2"
+    assert result["messages"][1].id == "msg-2__user"
+    assert '<work_mode mode="agent">' in reminder_content
+    assert "Now execute" not in reminder_content
 
 
 def test_memory_included_when_present():

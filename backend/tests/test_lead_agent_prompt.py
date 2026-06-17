@@ -10,6 +10,18 @@ from deerflow.config.subagents_config import CustomSubagentConfig, SubagentsAppC
 from deerflow.skills.types import Skill, SkillCategory
 
 
+def test_prompt_section_inventory_documents_kernel_boundaries():
+    inventory = prompt_module.PROMPT_SECTION_INVENTORY
+
+    assert inventory["role"] == "keep"
+    assert inventory["skills_index"] == "keep_minimal"
+    assert inventory["work_mode"] == "dynamic"
+    assert inventory["clarification_system"] == "disabled_by_default"
+    assert inventory["subagent_system"] == "moved_out_of_core"
+    assert inventory["citations"] == "moved_to_skill"
+    assert inventory["working_directory"] == "dynamic"
+
+
 def _set_skills_cache_state(*, skills=None, active=False, version=0):
     prompt_module._get_cached_skills_prompt_section.cache_clear()
     with prompt_module._enabled_skills_lock:
@@ -71,7 +83,7 @@ def test_build_custom_mounts_section_uses_explicit_app_config_without_global_rea
     assert "read-write" in section
 
 
-def test_apply_prompt_template_includes_custom_mounts(monkeypatch):
+def test_apply_prompt_template_omits_custom_mounts_from_static_kernel(monkeypatch):
     mounts = [SimpleNamespace(container_path="/home/user/shared", read_only=False)]
     config = SimpleNamespace(
         sandbox=SimpleNamespace(mounts=mounts),
@@ -86,11 +98,11 @@ def test_apply_prompt_template_includes_custom_mounts(monkeypatch):
 
     prompt = prompt_module.apply_prompt_template()
 
-    assert "`/home/user/shared`" in prompt
-    assert "Custom Mounted Directories" in prompt
+    assert "`/home/user/shared`" not in prompt
+    assert "Custom Mounted Directories" not in prompt
 
 
-def test_apply_prompt_template_includes_relative_path_guidance(monkeypatch):
+def test_apply_prompt_template_omits_relative_path_guidance_from_static_kernel(monkeypatch):
     config = SimpleNamespace(
         sandbox=SimpleNamespace(mounts=[]),
         skills=SimpleNamespace(container_path="/mnt/skills"),
@@ -104,8 +116,33 @@ def test_apply_prompt_template_includes_relative_path_guidance(monkeypatch):
 
     prompt = prompt_module.apply_prompt_template()
 
-    assert "Treat `/mnt/user-data/workspace` as your default current working directory" in prompt
-    assert "`hello.txt`, `../uploads/data.csv`, and `../outputs/report.md`" in prompt
+    assert "Treat `/mnt/user-data/workspace` as your default current working directory" not in prompt
+    assert "`hello.txt`, `../uploads/data.csv`, and `../outputs/report.md`" not in prompt
+
+
+def test_apply_prompt_template_keeps_static_kernel_light(monkeypatch):
+    config = SimpleNamespace(
+        sandbox=SimpleNamespace(mounts=[]),
+        skills=SimpleNamespace(container_path="/mnt/skills"),
+        skill_evolution=SimpleNamespace(enabled=True),
+        tool_search=SimpleNamespace(enabled=False),
+        memory=SimpleNamespace(enabled=False, injection_enabled=True, max_injection_tokens=2000),
+        acp_agents={},
+    )
+    monkeypatch.setattr("deerflow.config.get_app_config", lambda: config)
+    monkeypatch.setattr(prompt_module, "get_or_new_skill_storage", lambda app_config=None: SimpleNamespace(load_skills=lambda enabled_only=True: []))
+    monkeypatch.setattr(prompt_module, "get_agent_soul", lambda agent_name=None: "")
+
+    prompt = prompt_module.apply_prompt_template(subagent_enabled=True, work_mode="plan", app_config=config)
+
+    assert "<prompt_kernel>" in prompt
+    assert "<clarification_system>" not in prompt
+    assert "<subagent_system>" not in prompt
+    assert "<citations>" not in prompt
+    assert "<work_mode" not in prompt
+    assert "ask_clarification(" not in prompt
+    assert "Skill Self-Evolution" not in prompt
+    assert "DECOMPOSE + PARALLEL EXECUTION" not in prompt
 
 
 def test_apply_prompt_template_threads_explicit_app_config_without_global_config(monkeypatch):
@@ -132,8 +169,8 @@ def test_apply_prompt_template_threads_explicit_app_config_without_global_config
 
     prompt = prompt_module.apply_prompt_template(app_config=explicit_config)
 
-    assert "`/home/user/shared`" in prompt
-    assert "Custom Mounted Directories" in prompt
+    assert "`/home/user/shared`" not in prompt
+    assert "Custom Mounted Directories" not in prompt
 
 
 def test_apply_prompt_template_threads_explicit_app_config_to_subagents_without_global_config(monkeypatch):
@@ -169,9 +206,12 @@ def test_apply_prompt_template_threads_explicit_app_config_to_subagents_without_
     monkeypatch.setattr(prompt_module, "get_or_new_skill_storage", lambda app_config=None: SimpleNamespace(load_skills=lambda enabled_only=True: []))
     monkeypatch.setattr(prompt_module, "get_agent_soul", lambda agent_name=None: "")
 
+    section = prompt_module._build_subagent_section(3, app_config=explicit_config)
     prompt = prompt_module.apply_prompt_template(subagent_enabled=True, app_config=explicit_config)
 
-    assert "**researcher**: Research agent" in prompt
+    assert "**researcher**: Research agent" in section
+    assert "**researcher**: Research agent" not in prompt
+    assert "<subagent_system>" not in prompt
     assert "**bash**" not in prompt
 
 

@@ -48,6 +48,7 @@ from deerflow.tracing import build_tracing_callbacks
 logger = logging.getLogger(__name__)
 
 WORK_MODES = frozenset({"ask", "plan", "agent"})
+DEFAULT_HIDDEN_TOOL_NAMES = frozenset({"ask_clarification"})
 READ_ONLY_WORK_MODE_TOOL_NAMES = frozenset(
     {
         "ask_clarification",
@@ -85,6 +86,15 @@ def _filter_tools_for_work_mode(tools: list, work_mode: str) -> list:
     if work_mode == "agent":
         return tools
     return [tool for tool in tools if getattr(tool, "name", None) in READ_ONLY_WORK_MODE_TOOL_NAMES]
+
+
+def _filter_default_hidden_tools(tools: list, *, clarification_enabled: bool = False) -> list:
+    hidden_names = set(DEFAULT_HIDDEN_TOOL_NAMES)
+    if clarification_enabled:
+        hidden_names.discard("ask_clarification")
+    if not hidden_names:
+        return tools
+    return [tool for tool in tools if getattr(tool, "name", None) not in hidden_names]
 
 
 def _resolve_model_name(requested_model_name: str | None = None, *, app_config: AppConfig | None = None) -> str:
@@ -317,7 +327,9 @@ def _build_middlewares(
     # first HumanMessage to keep the system prompt fully static for prefix-cache reuse.
     from deerflow.agents.middlewares.dynamic_context_middleware import DynamicContextMiddleware
 
-    middlewares.append(DynamicContextMiddleware(agent_name=agent_name, app_config=resolved_app_config))
+    cfg = _get_runtime_config(config)
+    work_mode = _resolve_work_mode(cfg.get("work_mode"))
+    middlewares.append(DynamicContextMiddleware(agent_name=agent_name, app_config=resolved_app_config, work_mode=work_mode))
 
     # Add summarization middleware if enabled
     summarization_middleware = _create_summarization_middleware(app_config=resolved_app_config)
@@ -325,8 +337,6 @@ def _build_middlewares(
         middlewares.append(summarization_middleware)
 
     # Add TodoList middleware if plan mode is enabled
-    cfg = _get_runtime_config(config)
-    work_mode = _resolve_work_mode(cfg.get("work_mode"))
     is_plan_mode = cfg.get("is_plan_mode", False) if work_mode == "agent" else False
     todo_list_middleware = _create_todo_list_middleware(is_plan_mode)
     if todo_list_middleware is not None:
@@ -446,6 +456,7 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
     is_plan_mode = cfg.get("is_plan_mode", False) if work_mode == "agent" else False
     subagent_enabled = cfg.get("subagent_enabled", False) if work_mode == "agent" else False
     max_concurrent_subagents = cfg.get("max_concurrent_subagents", 3)
+    clarification_enabled = bool(cfg.get("clarification_enabled", False))
     is_bootstrap = cfg.get("is_bootstrap", False)
     agent_name = validate_agent_name(cfg.get("agent_name"))
 
@@ -490,6 +501,7 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
             "work_mode": work_mode,
             "is_plan_mode": is_plan_mode,
             "subagent_enabled": subagent_enabled,
+            "clarification_enabled": clarification_enabled,
             "tool_groups": agent_config.tool_groups if agent_config else None,
             "available_skills": sorted(available_skills) if available_skills is not None else None,
         }
@@ -513,6 +525,7 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
     if is_bootstrap:
         # Special bootstrap agent with minimal prompt for initial custom agent creation flow
         raw_tools = get_available_tools(model_name=model_name, subagent_enabled=subagent_enabled, app_config=resolved_app_config) + [setup_agent]
+        raw_tools = _filter_default_hidden_tools(raw_tools, clarification_enabled=clarification_enabled)
         raw_tools = _filter_tools_for_work_mode(raw_tools, work_mode)
         filtered = filter_tools_by_skill_allowed_tools(raw_tools, skills_for_tool_policy)
         final_tools, setup = _assemble_deferred(filtered, enabled=resolved_app_config.tool_search.enabled)
@@ -536,7 +549,8 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
     extra_tools = [update_agent] if agent_name else []
     # Default lead agent (unchanged behavior)
     raw_tools = get_available_tools(model_name=model_name, groups=agent_config.tool_groups if agent_config else None, subagent_enabled=subagent_enabled, app_config=resolved_app_config)
-    raw_tools = _filter_tools_for_work_mode(raw_tools + extra_tools, work_mode)
+    raw_tools = _filter_default_hidden_tools(raw_tools + extra_tools, clarification_enabled=clarification_enabled)
+    raw_tools = _filter_tools_for_work_mode(raw_tools, work_mode)
     filtered = filter_tools_by_skill_allowed_tools(raw_tools, skills_for_tool_policy)
     final_tools, setup = _assemble_deferred(filtered, enabled=resolved_app_config.tool_search.enabled)
     return create_agent(

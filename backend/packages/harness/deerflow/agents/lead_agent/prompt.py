@@ -16,6 +16,22 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+PROMPT_SECTION_INVENTORY = {
+    "role": "keep",
+    "soul": "keep",
+    "self_update": "keep",
+    "thinking_style": "keep_minimal",
+    "skills_index": "keep_minimal",
+    "deferred_tools": "keep_minimal",
+    "work_mode": "dynamic",
+    "clarification_system": "disabled_by_default",
+    "subagent_system": "moved_out_of_core",
+    "citations": "moved_to_skill",
+    "working_directory": "dynamic",
+    "acp": "dynamic",
+    "custom_mounts": "dynamic",
+}
+
 _ENABLED_SKILLS_REFRESH_WAIT_TIMEOUT_SECONDS = 5.0
 _enabled_skills_lock = threading.Lock()
 _enabled_skills_cache: list[Skill] | None = None
@@ -165,19 +181,7 @@ async def refresh_skills_system_prompt_cache_async() -> None:
 
 
 def _build_skill_evolution_section(skill_evolution_enabled: bool) -> str:
-    if not skill_evolution_enabled:
-        return ""
-    return """
-## Skill Self-Evolution
-After completing a task, consider creating or updating a skill when:
-- The task required 5+ tool calls to resolve
-- You overcame non-obvious errors or pitfalls
-- The user corrected your approach and the corrected version worked
-- You discovered a non-trivial, recurring workflow
-If you used a skill and encountered issues not covered by it, patch it immediately.
-Prefer patch over edit. Before creating a new skill, confirm with the user first.
-Skip simple one-off tasks.
-"""
+    return ""
 
 
 def _build_available_subagents_description(available_names: list[str], bash_available: bool, *, app_config: AppConfig | None = None) -> str:
@@ -360,7 +364,7 @@ task(description="Oracle Cloud analysis", prompt="...", subagent_type="general-p
 </subagent_system>"""
 
 
-SYSTEM_PROMPT_TEMPLATE = """
+_LEGACY_SYSTEM_PROMPT_TEMPLATE = """
 <role>
 You are {agent_name}, an open-source super agent.
 </role>
@@ -553,6 +557,30 @@ combined with a FastAPI gateway for REST API access [citation:FastAPI](https://f
 </critical_reminders>
 """
 
+SYSTEM_PROMPT_TEMPLATE = """
+<prompt_kernel>
+<role>
+You are {agent_name}, an open-source agent.
+</role>
+
+{soul}
+{self_update_section}
+<operating_principles>
+- Treat the current work mode reminder as the hard capability boundary for this run.
+- If a relevant skill is available, read its SKILL.md before following any task-specific workflow.
+- Skills define detailed workflows and stage gates. Do not invent a competing workflow in the system prompt.
+- If requirements are unclear, state your current understanding and ask a natural follow-up question. Do not fabricate missing facts.
+- Respect tool permissions, user confirmations, and any explicit safety constraints before taking irreversible actions.
+- Keep responses concise and in the user's language.
+- Always provide a visible response after internal reasoning.
+</operating_principles>
+
+{skills_section}
+
+{deferred_tools_section}
+</prompt_kernel>
+"""
+
 
 def _get_memory_context(agent_name: str | None = None, *, app_config: AppConfig | None = None) -> str:
     """Get memory context for injection into system prompt.
@@ -610,19 +638,9 @@ def _get_cached_skills_prompt_section(
         )
         skills_list = f"<available_skills>\n{skill_items}\n</available_skills>"
     return f"""<skill_system>
-You have access to skills that provide optimized workflows for specific tasks. Each skill contains best practices, frameworks, and references to additional resources.
-
-**Progressive Loading Pattern:**
-1. When a user query matches a skill's use case, immediately call `read_file` on the skill's main file using the path attribute provided in the skill tag below
-2. Read and understand the skill's workflow and instructions
-3. The skill file contains references to external resources under the same folder
-4. Load referenced resources only when needed during execution
-5. Follow the skill's instructions precisely
-
-**Skills are located at:** {container_base_path}
-{skill_evolution_section}
+Use skills as task-specific workflow routers. When a user request matches a skill, read that skill's SKILL.md from its location and follow it. Load referenced resources only when needed.
+Skills base path: {container_base_path}
 {skills_list}
-
 </skill_system>"""
 
 
@@ -645,7 +663,7 @@ def get_skills_prompt_section(available_skills: set[str] | None = None, *, app_c
         container_base_path = config.skills.container_path
         skill_evolution_enabled = config.skill_evolution.enabled
 
-    if not skills and not skill_evolution_enabled:
+    if not skills:
         return ""
 
     if available_skills is not None and not any(skill.name in available_skills for skill in skills):
@@ -783,52 +801,20 @@ def apply_prompt_template(
     deferred_names: frozenset[str] = frozenset(),
     work_mode: str = "agent",
 ) -> str:
-    # Include subagent section only if enabled (from runtime parameter)
-    n = max_concurrent_subagents
-    subagent_section = _build_subagent_section(n, app_config=app_config) if subagent_enabled else ""
-
-    # Add subagent reminder to critical_reminders if enabled
-    subagent_reminder = (
-        "- **Orchestrator Mode**: You are a task orchestrator - decompose complex tasks into parallel sub-tasks. "
-        f"**HARD LIMIT: max {n} `task` calls per response.** "
-        f"If >{n} sub-tasks, split into sequential batches of ≤{n}. Synthesize after ALL batches complete.\n"
-        if subagent_enabled
-        else ""
-    )
-
-    # Add subagent thinking guidance if enabled
-    subagent_thinking = (
-        "- **DECOMPOSITION CHECK: Can this task be broken into 2+ parallel sub-tasks? If YES, COUNT them. "
-        f"If count > {n}, you MUST plan batches of ≤{n} and only launch the FIRST batch now. "
-        f"NEVER launch more than {n} `task` calls in one response.**\n"
-        if subagent_enabled
-        else ""
-    )
-
     # Get skills section
     skills_section = get_skills_prompt_section(available_skills, app_config=app_config)
 
     # Get deferred tools section (tool_search)
     deferred_tools_section = get_deferred_tools_prompt_section(deferred_names=deferred_names)
 
-    # Build ACP agent section only if ACP agents are configured
-    acp_section = _build_acp_section(app_config=app_config)
-    custom_mounts_section = _build_custom_mounts_section(app_config=app_config)
-    acp_and_mounts_section = "\n".join(section for section in (acp_section, custom_mounts_section) if section)
-
     # Build and return the fully static system prompt.
-    # Memory and current date are injected per-turn via DynamicContextMiddleware
-    # as a <system-reminder> in the first HumanMessage, keeping this prompt
-    # identical across users and sessions for maximum prefix-cache reuse.
+    # Memory, current date, work mode, and task-local file context are injected
+    # per-turn via middleware as <system-reminder> / HumanMessage context,
+    # keeping this prompt identical across modes for prefix-cache reuse.
     return SYSTEM_PROMPT_TEMPLATE.format(
         agent_name=agent_name or "DeerFlow 2.0",
         soul=get_agent_soul(agent_name),
         self_update_section=_build_self_update_section(agent_name),
         skills_section=skills_section,
         deferred_tools_section=deferred_tools_section,
-        subagent_section=subagent_section,
-        subagent_reminder=subagent_reminder,
-        subagent_thinking=subagent_thinking,
-        work_mode_section=_build_work_mode_section(work_mode),
-        acp_section=acp_and_mounts_section,
     )
