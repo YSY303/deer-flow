@@ -16,6 +16,7 @@ the real implementation in isolation.
 import asyncio
 import sys
 import threading
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -699,13 +700,32 @@ class TestAsyncExecutionPath:
 
 class TestSkillAllowedTools:
     @pytest.mark.anyio
-    async def test_skill_allowed_tools_union_filters_agent_tools(self, classes, base_config, mock_agent, msg):
+    async def test_unspecified_skills_do_not_apply_skill_allowed_tools_policy(self, classes, base_config, mock_agent, msg):
         SubagentExecutor = classes["SubagentExecutor"]
 
         final_state = {"messages": [msg.human("Task"), msg.ai("Done", "msg-1")]}
         mock_agent.astream = lambda *args, **kwargs: async_iterator([final_state])
         tools = [NamedTool("bash"), NamedTool("read_file"), NamedTool("web_search")]
         executor = SubagentExecutor(config=base_config, tools=tools, thread_id="test-thread")
+
+        async def load_skills():
+            return [_skill("restricted", ["read_file"])]
+
+        with patch.object(executor, "_load_skills", load_skills), patch.object(executor, "_create_agent", return_value=mock_agent) as create_agent_mock:
+            await executor._aexecute("Task")
+
+        create_agent_mock.assert_called_once()
+        assert [tool.name for tool in create_agent_mock.call_args.args[0]] == ["bash", "read_file", "web_search"]
+
+    @pytest.mark.anyio
+    async def test_skill_allowed_tools_union_filters_agent_tools(self, classes, base_config, mock_agent, msg):
+        SubagentExecutor = classes["SubagentExecutor"]
+        explicit_config = replace(base_config, skills=["a", "b"])
+
+        final_state = {"messages": [msg.human("Task"), msg.ai("Done", "msg-1")]}
+        mock_agent.astream = lambda *args, **kwargs: async_iterator([final_state])
+        tools = [NamedTool("bash"), NamedTool("read_file"), NamedTool("web_search")]
+        executor = SubagentExecutor(config=explicit_config, tools=tools, thread_id="test-thread")
 
         async def load_skills():
             return [_skill("a", ["bash"]), _skill("b", ["read_file"])]
@@ -720,11 +740,12 @@ class TestSkillAllowedTools:
     @pytest.mark.anyio
     async def test_all_missing_allowed_tools_preserves_legacy_allow_all(self, classes, base_config, mock_agent, msg):
         SubagentExecutor = classes["SubagentExecutor"]
+        explicit_config = replace(base_config, skills=["legacy-a", "legacy-b"])
 
         final_state = {"messages": [msg.human("Task"), msg.ai("Done", "msg-1")]}
         mock_agent.astream = lambda *args, **kwargs: async_iterator([final_state])
         tools = [NamedTool("bash"), NamedTool("read_file"), NamedTool("web_search")]
-        executor = SubagentExecutor(config=base_config, tools=tools, thread_id="test-thread")
+        executor = SubagentExecutor(config=explicit_config, tools=tools, thread_id="test-thread")
 
         async def load_skills():
             return [_skill("legacy-a", None), _skill("legacy-b", None)]
@@ -738,11 +759,12 @@ class TestSkillAllowedTools:
     @pytest.mark.anyio
     async def test_mixed_missing_allowed_tools_does_not_disable_explicit_restrictions(self, classes, base_config, mock_agent, msg):
         SubagentExecutor = classes["SubagentExecutor"]
+        explicit_config = replace(base_config, skills=["legacy", "restricted"])
 
         final_state = {"messages": [msg.human("Task"), msg.ai("Done", "msg-1")]}
         mock_agent.astream = lambda *args, **kwargs: async_iterator([final_state])
         tools = [NamedTool("bash"), NamedTool("read_file"), NamedTool("web_search")]
-        executor = SubagentExecutor(config=base_config, tools=tools, thread_id="test-thread")
+        executor = SubagentExecutor(config=explicit_config, tools=tools, thread_id="test-thread")
 
         async def load_skills():
             return [_skill("legacy", None), _skill("restricted", ["bash"])]
@@ -756,11 +778,12 @@ class TestSkillAllowedTools:
     @pytest.mark.anyio
     async def test_mixed_missing_allowed_tools_order_does_not_disable_explicit_restrictions(self, classes, base_config, mock_agent, msg):
         SubagentExecutor = classes["SubagentExecutor"]
+        explicit_config = replace(base_config, skills=["restricted", "legacy"])
 
         final_state = {"messages": [msg.human("Task"), msg.ai("Done", "msg-1")]}
         mock_agent.astream = lambda *args, **kwargs: async_iterator([final_state])
         tools = [NamedTool("bash"), NamedTool("read_file"), NamedTool("web_search")]
-        executor = SubagentExecutor(config=base_config, tools=tools, thread_id="test-thread")
+        executor = SubagentExecutor(config=explicit_config, tools=tools, thread_id="test-thread")
 
         async def load_skills():
             return [_skill("restricted", ["bash"]), _skill("legacy", None)]
@@ -774,11 +797,12 @@ class TestSkillAllowedTools:
     @pytest.mark.anyio
     async def test_empty_allowed_tools_contributes_no_tools(self, classes, base_config, mock_agent, msg, caplog):
         SubagentExecutor = classes["SubagentExecutor"]
+        explicit_config = replace(base_config, skills=["empty", "reader"])
 
         final_state = {"messages": [msg.human("Task"), msg.ai("Done", "msg-1")]}
         mock_agent.astream = lambda *args, **kwargs: async_iterator([final_state])
         tools = [NamedTool("bash"), NamedTool("read_file"), NamedTool("web_search")]
-        executor = SubagentExecutor(config=base_config, tools=tools, thread_id="test-thread")
+        executor = SubagentExecutor(config=explicit_config, tools=tools, thread_id="test-thread")
 
         async def load_skills():
             return [_skill("empty", []), _skill("reader", ["read_file"])]

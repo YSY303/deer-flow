@@ -520,7 +520,10 @@ def _make_lead_agent(config: RunnableConfig, *, app_config: AppConfig):
             existing = list(existing)
         config["callbacks"] = [*existing, *tracing_callbacks]
 
-    skills_for_tool_policy = _load_enabled_skills_for_tool_policy(available_skills, app_config=resolved_app_config)
+    # ``skills=None`` means "all enabled skills are visible in the prompt", not
+    # "all enabled skills get to constrain the agent's tool set".
+    tool_policy_skills = available_skills if available_skills is not None else set()
+    skills_for_tool_policy = _load_enabled_skills_for_tool_policy(tool_policy_skills, app_config=resolved_app_config)
 
     if is_bootstrap:
         # Special bootstrap agent with minimal prompt for initial custom agent creation flow
